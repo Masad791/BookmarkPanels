@@ -2,6 +2,10 @@
   'use strict';
   if (document.getElementById('bp-overlay-host')) return;
 
+  // Set by sidepanel.html: the same UI runs inside Chrome's side panel on pages
+  // a content script can't reach (New Tab, chrome:// pages, the Web Store).
+  const IN_PANEL = Boolean(window.BP_SIDE_PANEL);
+
   try {
     window.addEventListener('unhandledrejection', (event) => {
       if (event && event.reason && String(event.reason.message || event.reason).includes('Extension context invalidated')) {
@@ -178,6 +182,19 @@
     .bp-root.sidebar-open .bp-sidebar {
       transform: translateX(0);
     }
+
+    /* Inside Chrome's side panel: always open, full width, no page-only controls */
+    .bp-root.bp-in-panel .bp-sidebar {
+      width: 100%; max-width: none; transform: none; transition: none;
+      border-left: 0; box-shadow: none; background: var(--glass-bg-strong);
+    }
+    .bp-root.bp-in-panel .bp-backdrop,
+    .bp-root.bp-in-panel .bp-edge-tab,
+    .bp-root.bp-in-panel .bp-disabled-banner,
+    .bp-root.bp-in-panel .bp-sb-footer,
+    .bp-root.bp-in-panel [data-sb="cards"],
+    .bp-root.bp-in-panel [data-sb="power"],
+    .bp-root.bp-in-panel [data-sb="close"] { display: none !important; }
 
     /* ── Sidebar Header ── */
     .bp-sb-header {
@@ -1006,7 +1023,7 @@
   shadow.appendChild(styleEl);
 
   const root = document.createElement('div');
-  root.className = 'bp-root';
+  root.className = IN_PANEL ? 'bp-root bp-in-panel' : 'bp-root';
   shadow.appendChild(root);
 
   root.insertAdjacentHTML('beforeend', `<div class="bp-edge-tab" data-action="toggle-sidebar" title="Sidebar (Alt+B)">\u2630</div>`);
@@ -1370,6 +1387,22 @@
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
+  // In the side panel, links open in the user's tab instead of inside the panel.
+  function openUrl(url, newTab) {
+    if (IN_PANEL) {
+      (newTab ? chrome.tabs.create({ url }) : chrome.tabs.update({ url })).catch(() => {});
+      return;
+    }
+    if (newTab) window.open(url, '_blank');
+    else window.location.href = url;
+  }
+
+  async function currentPage() {
+    if (!IN_PANEL) return { url: window.location.href, title: document.title };
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+    return { url: (tab && tab.url) || '', title: (tab && tab.title) || '' };
+  }
+
   function renderSidebar(filterTerm = '') {
     if (!sbList) return;
     try {
@@ -1521,7 +1554,7 @@
             const r = e.target.getBoundingClientRect();
             showDropdown(r.left, r.bottom + 4, [
               { icon: '\u270E', label: 'Edit', action: () => showBookmarkModal(cat.id, bm) },
-              { icon: '\u2197', label: 'Open in New Tab', action: () => window.open(bmUrl, '_blank') },
+              { icon: '\u2197', label: 'Open in New Tab', action: () => openUrl(bmUrl, true) },
               'sep',
               { icon: '\u2715', label: 'Delete', danger: true, action: async () => {
                 try {
@@ -1553,8 +1586,7 @@
             return;
           }
           if (bmUrl === '#') return;
-          if (e.ctrlKey || e.metaKey) window.open(bmUrl, '_blank');
-          else window.location.href = bmUrl;
+          openUrl(bmUrl, e.ctrlKey || e.metaKey);
         });
 
         if (!selectMode) {
@@ -1803,8 +1835,7 @@
           item.addEventListener('click', (e) => {
             if (e.target.closest('.bp-dot-btn')) return;
             if (bmUrl === '#') return;
-            if (e.ctrlKey || e.metaKey) window.open(bmUrl, '_blank');
-            else window.location.href = bmUrl;
+            openUrl(bmUrl, e.ctrlKey || e.metaKey);
           });
 
           item.querySelector('[data-trigger="card-bm-menu"]').addEventListener('click', (e) => {
@@ -1812,7 +1843,7 @@
             const r = e.target.getBoundingClientRect();
             showDropdown(r.left, r.bottom + 4, [
               { icon: '\u270E', label: 'Edit', action: () => showBookmarkModal(cat.id, bm) },
-              { icon: '\u2197', label: 'Open in New Tab', action: () => window.open(bmUrl, '_blank') },
+              { icon: '\u2197', label: 'Open in New Tab', action: () => openUrl(bmUrl, true) },
               'sep',
               { icon: '\u2715', label: 'Delete', danger: true, action: async () => {
                 try {
@@ -1934,6 +1965,7 @@
   }
 
   function closeSidebar() {
+    if (IN_PANEL) return;
     sidebarOpen = false;
     root.classList.remove('sidebar-open');
     hideDropdown();
@@ -2374,7 +2406,7 @@
       const match = categories.some(c => (c.bookmarks || []).some(b => 
         (b.title || '').toLowerCase().includes(t) || (b.url || '').toLowerCase().includes(t)
       ));
-      if (!match) window.open(`https://www.google.com/search?q=${encodeURIComponent(searchInput.value.trim())}`, '_blank');
+      if (!match) openUrl(`https://www.google.com/search?q=${encodeURIComponent(searchInput.value.trim())}`, true);
     }
   });
 
@@ -2403,12 +2435,14 @@
 
   async function savePageTo(cat) {
     cat.bookmarks = cat.bookmarks || [];
-    const exists = cat.bookmarks.some(b => b.url === window.location.href);
+    const page = await currentPage();
+    if (!/^https?:/.test(page.url)) { showToast("This page can't be saved"); return; }
+    const exists = cat.bookmarks.some(b => b.url === page.url);
     if (exists) { showToast('Already saved'); return; }
     cat.bookmarks.push({
       id: 'bm-' + Date.now(),
-      title: document.title || window.location.href,
-      url: window.location.href,
+      title: page.title || page.url,
+      url: page.url,
       order: cat.bookmarks.length
     });
     await saveCategories();
@@ -2566,6 +2600,7 @@
 
   loadData().then(() => {
     renderCards();
+    if (IN_PANEL) openSidebar();
   }).catch(() => {});
 
 })();

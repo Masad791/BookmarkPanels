@@ -25,6 +25,7 @@ BookmarkPanels groups your links into small, colour-coded panels that sit on top
 ## Features
 
 - **Slide-in sidebar.** Open it with `Alt+B`, the toolbar button, or the small tab on the right edge of the screen.
+- **Works on the New Tab page too.** Where Chrome doesn't allow overlays (New Tab, `chrome://` pages, the Web Store), your bookmarks open in Chrome's side panel instead.
 - **Floating panels.** Pin groups like Work, Design or Reading anywhere on the screen. Collapse or hide them per page.
 - **Drag & drop.** Move bookmarks between panels and reorder the categories themselves.
 - **Instant search.** Filter every bookmark as you type. No match? Press `Enter` to search the web.

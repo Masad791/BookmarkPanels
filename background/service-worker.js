@@ -1,14 +1,3 @@
-try {
-  self.addEventListener('unhandledrejection', (event) => {
-    if (event) {
-      event.preventDefault();
-      if (typeof event.stopImmediatePropagation === 'function') {
-        event.stopImmediatePropagation();
-      }
-    }
-  });
-} catch (e) {}
-
 const PRESET_COLORS = [
   '#a8d8ea', '#b8d4e3', '#f4b9c2', '#545b6d',
   '#c4b7cb', '#b5ead7', '#e2d5f1', '#ffdac1',
@@ -24,20 +13,21 @@ const DEFAULT_CATEGORY = () => ({
   bookmarks: []
 });
 
+// Chrome blocks content scripts on its own pages and on the Web Store.
+const BLOCKED_HOSTS = ['chromewebstore.google.com', 'chrome.google.com'];
+
 function isEligibleTab(tab) {
   if (!tab || !tab.id) return false;
-  const u = tab.url || tab.pendingUrl || '';
-  if (!u) return false;
-  return u.startsWith('http://') ||
-         u.startsWith('https://') ||
-         u.startsWith(`chrome-extension://${chrome.runtime.id}/`);
+  try {
+    const u = new URL(tab.url || tab.pendingUrl || '');
+    return (u.protocol === 'http:' || u.protocol === 'https:') && !BLOCKED_HOSTS.includes(u.hostname);
+  } catch {
+    return false;
+  }
 }
 
-async function safeSendMessage(tabId, message) {
-  if (!tabId) return;
-  try {
-    await chrome.tabs.sendMessage(tabId, message);
-  } catch (e) {}
+function openSidePanel(tabId) {
+  chrome.sidePanel.open({ tabId }).catch(() => {});
 }
 
 let storageChain = Promise.resolve();
@@ -134,6 +124,7 @@ chrome.bookmarks.onCreated.addListener(async (id, bookmark) => {
         id: 'bm-' + Date.now() + Math.random().toString(36).slice(2, 6),
         title: bookmark.title || bookmark.url,
         url: bookmark.url,
+        chromeId: id,
         order: targetCat.bookmarks.length
       });
     }
@@ -157,11 +148,15 @@ chrome.bookmarks.onRemoved.addListener(async (id, removeInfo) => {
 chrome.bookmarks.onChanged.addListener(async (id, changeInfo) => {
   if (!changeInfo || (!changeInfo.title && !changeInfo.url)) return;
 
+  // Match by Chrome's bookmark id so URL edits are caught too; older entries
+  // saved before chromeId existed can only be matched by their (unchanged) URL.
   await withCategories((cats) => {
     for (const cat of cats) {
       for (const bm of (cat.bookmarks || [])) {
-        if (changeInfo.url && bm.url === changeInfo.url) {
+        if (bm.chromeId === id || (changeInfo.url && bm.url === changeInfo.url)) {
           if (changeInfo.title) bm.title = changeInfo.title;
+          if (changeInfo.url) bm.url = changeInfo.url;
+          bm.chromeId = id;
           return true;
         }
       }
@@ -172,21 +167,21 @@ chrome.bookmarks.onChanged.addListener(async (id, changeInfo) => {
 
 chrome.bookmarks.onMoved.addListener(async () => {});
 
-chrome.action.onClicked.addListener(async (tab) => {
+chrome.action.onClicked.addListener((tab) => {
   if (!tab || !tab.id) return;
 
+  // New Tab, chrome:// pages, the Web Store: show the sidebar in Chrome's side
+  // panel instead of navigating away. Must run before any await (user gesture).
   if (!isEligibleTab(tab)) {
-    try {
-      await chrome.tabs.update(tab.id, { url: 'https://www.google.com' });
-    } catch (e) {
-      chrome.tabs.create({ url: 'https://www.google.com' }, () => {
-        if (chrome.runtime.lastError) {}
-      });
-    }
+    openSidePanel(tab.id);
     return;
   }
 
-  await safeSendMessage(tab.id, { action: 'toggle-panel' });
+  // Tabs opened before the extension was installed/updated have no content
+  // script yet; fall back to the side panel there too.
+  chrome.tabs.sendMessage(tab.id, { action: 'toggle-panel' }, () => {
+    if (chrome.runtime.lastError) openSidePanel(tab.id);
+  });
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -242,6 +237,7 @@ async function handleImportBookmarks() {
             id: 'bm-' + Date.now() + Math.random().toString(36).slice(2, 6),
             title: node.title || node.url,
             url: node.url,
+            chromeId: node.id,
             order: cat.bookmarks.length
           });
           importedCount++;
