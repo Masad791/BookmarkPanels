@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "BookmarkPanels",
+  "name": "BookmarkPanels – Bookmark Manager & Sidebar",
   "version": "1.2.0",
   "description": "Keep your bookmarks in floating glass panels and a slide-in sidebar on any page. Press Alt+B to open. Stored locally.",
   "permissions": [
@@ -64,5 +64,6 @@
         "<all_urls>"
       ]
     }
-  ]
+  ],
+  "short_name": "BookmarkPanels"
 }

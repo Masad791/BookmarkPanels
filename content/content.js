@@ -258,6 +258,12 @@
       animation: bpFadeIn 0.15s ease;
     }
     .bp-brightness-popover.hidden { display: none !important; }
+    .bp-backup-row {
+      display: flex; gap: 8px;
+      margin-top: 14px; padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .bp-backup-row .bp-modal-btn { flex: 1; padding: 7px 8px; }
     .bp-popover-title {
       font-size: 11px;
       font-weight: 700;
@@ -288,6 +294,7 @@
     }
     .bp-slider {
       flex: 1;
+      min-width: 0;
       height: 4px;
       accent-color: #a8d8ea;
       cursor: pointer;
@@ -1053,7 +1060,7 @@
               <polyline points="12 13 9 10"></polyline>
             </svg>
           </button>
-          <button class="bp-icon-btn" data-sb="brightness" title="Aesthetics">
+          <button class="bp-icon-btn" data-sb="brightness" title="Appearance &amp; backup">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="4" y1="21" x2="4" y2="14"></line>
               <line x1="4" y1="10" x2="4" y2="3"></line>
@@ -1105,6 +1112,12 @@
           <input type="range" class="bp-slider" min="8" max="36" value="24" data-slider="blur" title="Blur">
           <span class="bp-slider-val" data-val="blur">24px</span>
         </div>
+        
+        <div class="bp-backup-row">
+          <button type="button" class="bp-modal-btn" data-action="backup-export" title="Download all categories as a file">Export</button>
+          <button type="button" class="bp-modal-btn" data-action="backup-import" title="Replace categories from a backup file">Restore</button>
+        </div>
+        <input type="file" accept=".json,application/json" data-role="backup-file" hidden>
       </div>
 
       <div class="bp-sb-search">
@@ -2214,6 +2227,8 @@
     const action = e.target.closest('[data-action]')?.dataset.action;
     if (!action) return;
     if (action === 'toggle-sidebar') { toggleSidebar(); return; }
+    if (action === 'backup-export') { exportBackup(); return; }
+    if (action === 'backup-import') { qs('[data-role="backup-file"]').click(); return; }
     if (action === 'close-sidebar') { closeSidebar(); return; }
     if (action === 'toggle-bulk') {
       selectMode = !selectMode;
@@ -2400,6 +2415,11 @@
   });
 
   searchInput.addEventListener('input', (e) => renderSidebar(e.target.value));
+  qs('[data-role="backup-file"]').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (file) restoreBackup(file);
+  });
   searchInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && searchInput.value.trim()) {
       const t = searchInput.value.trim().toLowerCase();
@@ -2431,6 +2451,63 @@
     renderSidebar(searchInput ? searchInput.value : '');
     renderCards();
     showToast('Category deleted');
+  }
+
+  // ── Backup: export / restore all categories as a JSON file ──
+  function exportBackup() {
+    const data = {
+      app: 'BookmarkPanels',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      categories, cardPositions, theme, bpBrightness, bpBlur
+    };
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    a.download = `bookmarkpanels-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    root.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    showToast('Backup downloaded');
+  }
+
+  // A backup file is untrusted: keep only known fields, http(s) links and plain
+  // hex colours (colours are written into style attributes).
+  function cleanBackup(data) {
+    if (!data || data.app !== 'BookmarkPanels' || !Array.isArray(data.categories)) return null;
+    const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+    const isColor = (c) => /^#[0-9a-f]{3,8}$/i.test(c);
+    const cats = data.categories.filter(c => c && typeof c === 'object').map((c, i) => ({
+      id: str(c.id, 64) || 'cat-' + Date.now() + i,
+      name: str(c.name, 100) || 'Category',
+      color: isColor(c.color) ? c.color : PRESET_COLORS[i % PRESET_COLORS.length],
+      order: i,
+      collapsed: Boolean(c.collapsed),
+      bookmarks: (Array.isArray(c.bookmarks) ? c.bookmarks : [])
+        .filter(b => b && /^https?:\/\//i.test(b.url))
+        .map((b, j) => ({
+          id: str(b.id, 64) || 'bm-' + Date.now() + i + '-' + j,
+          title: str(b.title, 300) || b.url,
+          url: str(b.url, 2048),
+          order: j
+        }))
+    }));
+    return cats.length ? cats : null;
+  }
+
+  async function restoreBackup(file) {
+    let cats;
+    try { cats = cleanBackup(JSON.parse(await file.text())); } catch { cats = null; }
+    if (!cats) { showToast('Not a BookmarkPanels backup file'); return; }
+    const count = cats.reduce((n, c) => n + c.bookmarks.length, 0);
+    if (!window.confirm(`Replace your current categories with this backup?\n\n${cats.length} categories, ${count} bookmarks.`)) return;
+    categories = cats;
+    cardPositions = {};
+    await saveCategories();
+    await savePositions();
+    renderSidebar(searchInput ? searchInput.value : '');
+    renderCards();
+    showToast(`Restored ${cats.length} categories`);
   }
 
   async function savePageTo(cat) {

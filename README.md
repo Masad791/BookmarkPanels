@@ -30,10 +30,11 @@ BookmarkPanels groups your links into small, colour-coded panels that sit on top
 - **Drag & drop.** Move bookmarks between panels and reorder the categories themselves.
 - **Instant search.** Filter every bookmark as you type. No match? Press `Enter` to search the web.
 - **One-click import.** Bring in your existing Chrome bookmarks. Each folder becomes a panel.
-- **Auto sync.** Bookmarks you save in Chrome show up in the matching panel automatically.
+- **Auto sync.** Bookmarks you save, edit or move in Chrome show up in the matching panel automatically.
 - **Right-click save.** "Add to BookmarkPanels" on any page.
 - **Bulk actions.** Select several bookmarks to move or delete them together.
 - **Dark & light themes,** a colour per category, and adjustable glass brightness and blur.
+- **Backup & restore.** Export everything to a JSON file and restore it on another computer (sliders icon in the sidebar).
 - **Private.** Everything is stored locally in your browser. No account, no analytics, no server.
 
 ## Screenshots

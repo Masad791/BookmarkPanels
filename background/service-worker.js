@@ -165,7 +165,35 @@ chrome.bookmarks.onChanged.addListener(async (id, changeInfo) => {
   });
 });
 
-chrome.bookmarks.onMoved.addListener(async () => {});
+// Moving a bookmark to another folder in Chrome moves it to the matching panel.
+chrome.bookmarks.onMoved.addListener(async (id, moveInfo) => {
+  if (!moveInfo || moveInfo.parentId === moveInfo.oldParentId) return;
+  let node, parent;
+  try {
+    [node] = await chrome.bookmarks.get(id);
+    [parent] = await chrome.bookmarks.get(moveInfo.parentId);
+  } catch (e) {
+    return;
+  }
+  if (!node || !node.url || !parent || !parent.title) return;
+
+  await withCategories((cats) => {
+    let from = null, bm = null;
+    for (const cat of cats) {
+      bm = (cat.bookmarks || []).find(b => b.chromeId === id || b.url === node.url);
+      if (bm) { from = cat; break; }
+    }
+    const target = getOrCreateCategory(cats, parent.title);
+    if (from === target) return;
+    if (from) from.bookmarks = from.bookmarks.filter(b => b !== bm);
+    target.bookmarks = target.bookmarks || [];
+    target.bookmarks.push({
+      ...(bm || { id: 'bm-' + Date.now() + Math.random().toString(36).slice(2, 6), title: node.title || node.url, url: node.url }),
+      chromeId: id,
+      order: target.bookmarks.length
+    });
+  });
+});
 
 chrome.action.onClicked.addListener((tab) => {
   if (!tab || !tab.id) return;
